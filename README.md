@@ -1,0 +1,124 @@
+# BuffYourAllies
+
+An addon for **World of Warcraft: Forever** (Interface 16001), in English and German.
+A single button buffs allies who are **not in your group** one after another, and yourself too.
+The core rule is simple: **Does the player have the buff right now? Yes → skip. No → buff.**
+
+*Deutsche Anleitung: [README.de.md](README.de.md)*
+
+---
+
+## Features
+
+- **One button, one buff:** every click (or key press) buffs exactly one player.
+- **Continuous scan:** the text under the button shows who gets buffed next and how many more are waiting.
+- **No double buffing.** Skipped is anyone who …
+  - already has the selected buff (from anyone, including group versions such as *Gift of the Wild* or *Arcane Brilliance*),
+  - is in your party or raid,
+  - is out of range, dead or offline,
+  - *(Paladin only)* already carries a different blessing from you, which you would otherwise overwrite.
+- **Expired, died, dispelled:** no matter why the buff is gone, anyone who no longer has it gets it again.
+- **You** are buffed as well as soon as you lack the selected buff.
+- **Selection bar** next to the button (similar to the class bar in Bartender). Only buffs you have learned are shown.
+- **Automatic macro:** on your first login the character-specific macro **"BuffYourAllies"** is created. Its icon follows the selected buff.
+- **Two languages:** German texts on a German client, English on every other client. Slash commands work in both languages.
+
+## Supported buffs
+
+| Class | Choices |
+|---|---|
+| Paladin | Blessing of Kings · Blessing of Might · Blessing of Wisdom · **Auto (class)** |
+| Druid | Mark of the Wild · Thorns · **Mark of the Wild + Thorns** |
+| Mage | Arcane Intellect |
+| Priest | Power Word: Fortitude · Divine Spirit · Shadow Protection · **Fortitude + Divine Spirit** |
+| Warlock | Unending Breath |
+| Shaman | Water Breathing · Water Walking · **both** |
+
+**Paladin "Auto (class)":** every class has a priority list. It is checked from left to right, and the target gets the **first blessing it does not have yet** (from anyone, Greater Blessings included):
+
+| Target class | Priority |
+|---|---|
+| Warrior, Rogue | Might → Kings |
+| Hunter, Paladin | Might → Kings → Wisdom |
+| Druid, Shaman | Wisdom → Kings → Might |
+| Mage, Priest, Warlock | Wisdom → Kings |
+
+Example: a Warrior with Wisdom from another Paladin still gets Might; a Warrior who already has Might gets Kings; one with Might and Kings is skipped. Warriors and Rogues have no mana, so Wisdom is left out for them; pure casters gain nothing from Might. These are the defaults. **Set your own priorities with `/bya config`:** a window lists all classes with three priority slots each; left-click a slot for the next blessing, right-click for the previous one, "–" means don't buff. "Defaults" resets everything. Your priorities are saved account-wide (all your Paladins share them) in `WTF/Account/<ACCOUNT>/SavedVariables/BuffYourAllies.lua`. The text under the button shows which blessing comes next.
+
+**Combos (Mark of the Wild + Thorns, Fortitude + Divine Spirit, Water Breathing + Water Walking):** the first click gives buff 1, the second click gives buff 2 to **the same player**, as long as they are still in range. Then it moves on to the next player.
+
+### Minimum target level
+
+Players below these levels are never offered, so they cannot block the list (rank 1 spell level − 10; Classic values, Forever may differ slightly):
+
+| Buff | Rank 1 learned at | Minimum target level |
+|---|---|---|
+| Blessing of Might | 4 | 1 |
+| Blessing of Wisdom | 14 | 4 |
+| Blessing of Kings | 20 | 10 |
+| Arcane Intellect, Mark of the Wild, Power Word: Fortitude | 1 | 1 |
+| Thorns | 6 | 1 |
+| Unending Breath | 16 | 6 |
+| Water Breathing | 22 | 12 |
+| Water Walking | 28 | 18 |
+| Divine Spirit, Shadow Protection | 30 | 20 |
+
+If the game still says "Target is too low level" for someone, that player is not offered that buff again for 15 minutes.
+
+## Installation
+
+1. Unzip the ZIP file into
+   `World of Warcraft/_forever_/Interface/AddOns/`
+   Afterwards `…/AddOns/BuffYourAllies/BuffYourAllies.toc` must exist.
+2. Restart the game or type `/reload`.
+3. Done. On login the addon turns on **friendly nameplates** by itself (see "Why nameplates?").
+
+## Usage
+
+| Action | Effect |
+|---|---|
+| Left-click the large button | buff the next ally |
+| Click a small icon | select a buff |
+| Mouse wheel over the large button | cycle through buffs |
+| Hold the right mouse button and drag | move the bar (position is saved) |
+| Put the "BuffYourAllies" macro on an action bar | buff with a key binding |
+
+### Commands
+
+German words in brackets work too.
+
+| Command | Effect |
+|---|---|
+| `/bya` | show the current buff and all commands |
+| `/bya kings` · `might` · `wisdom` · `auto` (`sdk` · `sdm` · `sdw` · `klasse`) | select a Paladin blessing |
+| `/bya motw` · `thorns` · `both` (`mdw` · `dornen` · `beide`) | select a Druid buff |
+| `/bya fort` · `spirit` · `shadow` · `both` (`seelenstärke` · `willensgeist` · `schattenschutz` · `beide`) | select a Priest buff |
+| `/bya ai` · `breath` · `waterbreathing` · `waterwalking` (`atem` · `atmung` · `wandeln`) | other classes |
+| `/bya macro` (`makro`) | create the macro (if needed) and put it on your cursor |
+| `/bya plates` (`plaketten`) | turn automatic friendly nameplates on or off (off restores your previous setting) |
+| `/bya hide` · `/bya show` | hide or show the bar |
+| `/bya config` | Paladin: set the blessing priority per class (window) |
+| `/bya check` | diagnose your current target: level, buffs, range and why it is (not) offered |
+| `/bya debug` | print what each click does (target, cast type); type again to turn off |
+
+## Good to know
+
+- **Why nameplates?** WoW gives addons no list of nearby players. Outside your group an addon only sees your target, your focus, the player under your mouse and **nameplates**. Without friendly nameplates only mouseover works. That is why the addon turns them on automatically (out of combat). If you switch them off again with Shift+V, the text under the button shows "nameplates off (Shift+V)". Players are detected roughly as far as nameplates are visible. NPCs are always ignored.
+- **How players from nameplates are buffed.** WoW does not accept a nameplate as a direct spell target. For these players the button runs a short macro instead: target the player by name, cast the buff, then restore your previous target (or clear it if you had none). Your target, focus, mouseover and yourself are buffed directly.
+- **Right rank for low-level players.** On Forever, casting a buff by name always uses your highest rank, and the game refuses it on players who are too low ("Target is too low level"). The addon therefore checks the ranks from the top down and casts the highest one the target can receive (rule: target level + 10 ≥ the rank's spell level, the same rule Classic servers use; the spell levels are fixed Classic values; your highest rank is cast by name, a lower rank as "Name(Rank N)"). Should the game still answer "Target is too low level", the addon remembers that for this player (15 minutes) and uses one rank lower on the next click. The text under the button shows the rank in yellow when a lower one is used. If a player is too low for every rank, they are skipped (in Paladin Auto mode the next blessing on the list is tried). If a cast fails twice in a row on the same player, they are skipped for 30 seconds so the button never gets stuck.
+- **The button is disabled in combat.** Forever uses Midnight's addon rules: in combat an addon may neither change targets nor read other players' buffs.
+- **No combat log needed.** Addons cannot read it on Forever. BuffYourAllies detects successful buffs from your own casts.
+- **Short lock after each click.** A player who was just clicked is locked briefly until their new buff is visible. So even a quick double click never buffs them twice.
+- **No automatic key presses.** The addon only casts when you click or press a key yourself. Tools that press the key for you violate the Terms of Use.
+
+## Troubleshooting
+
+| Problem | Solution |
+|---|---|
+| Addon does not appear in the list | Check the folder structure (see Installation); if needed, enable "Load out of date AddOns" |
+| Bar is missing | Your class has not learned a supported buff yet, or you used `/bya hide` |
+| Button shows "N with your blessing" | These players carry one of your blessings (e.g. your Might). A Paladin can only give one blessing per player, so Kings would replace it; they are skipped on purpose |
+| Only works with mouseover / button always shows "nobody in range" | Friendly nameplates are off: press Shift+V or type `/bya plates` until it reports "on" |
+| No macro created | Your character macro slots are full: delete one, then type `/bya macro` |
+| A player is shown but not buffed | Type `/bya debug`, click once and send the chat output plus any red error message to the author |
+| A buff is missing from the bar | Type `/bya` and send the output to the author; Forever may use different spell IDs |

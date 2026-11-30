@@ -1,0 +1,7 @@
+## Interface: 16001
+## Title: BuffYourAllies
+## Notes: One button buffs allies outside your group who currently lack the buff - only in range, never twice.
+## Notes-deDE: Ein Knopf bufft Verbündete außerhalb deiner Gruppe, denen der Buff gerade fehlt - nur in Reichweite, nie doppelt.
+## SavedVariables: BuffYourAlliesPrio
+## SavedVariablesPerCharacter: BuffYourAlliesDB
+BuffYourAllies.lua
