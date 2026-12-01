@@ -98,7 +98,7 @@ German words in brackets work too.
 | `/bya plates` (`plaketten`) | turn automatic friendly nameplates on or off (off restores your previous setting) |
 | `/bya hide` · `/bya show` | hide or show the bar |
 | `/bya config` | settings window: Paladin blessing priority per class, buffing in combat on/off |
-| `/bya combat` (`kampf`) | turn buffing in combat on or off |
+| `/bya combat` · `fight` (`kampf`) | turn buffing in combat on or off |
 | `/bya check` | diagnose your current target: level, buffs, range and why it is (not) offered |
 | `/bya debug` | print what each click does (target, cast type); type again to turn off |
 

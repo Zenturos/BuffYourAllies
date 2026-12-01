@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.1.1
+
+- Added: /bya fight as an English alternative to /bya combat
+- Fixed: pressing during the global cooldown counted as a failed cast and could skip a player for 30 seconds
+- Debug: /bya debug now lists every skipped player and the reason when a press finds nobody
+
 ## 1.1.0
 
 - Added: buffing in combat (on by default). When a fight starts, the current list is taken over and each press buffs the next player on it

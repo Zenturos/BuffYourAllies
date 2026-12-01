@@ -507,10 +507,10 @@ for i = 1, 40 do scanUnits[#scanUnits + 1] = "nameplate" .. i end
 -- "all" lists every player and buff that is needed right now ({ name, buff, rank, isSelf });
 -- it becomes the combat list when a fight starts.
 local function Scan()
-  if not cur then return nil, nil, 0, nil, 0, {} end
+  if not cur then return nil, nil, 0, nil, 0, {}, {} end
   local now, seen = GetTime(), {}
   local bestU, bestB, bestR, count = nil, nil, nil, 0
-  local mineCount, all = 0, {}
+  local mineCount, all, skipped = 0, {}, {}
   for _, unit in ipairs(scanUnits) do
     if BasicOK(unit) then
       local name = GetUnitName(unit, true)
@@ -518,6 +518,13 @@ local function Scan()
         seen[name] = true
         local b, r, why = NeededBuff(unit, name, now)
         if why == "mine" then mineCount = mineCount + 1 end
+        if not b then
+          local extra = ""
+          if why == "pending" and pending[name] then
+            extra = (" %.0fs"):format(pending[name] - now)
+          end
+          skipped[#skipped + 1] = ("%s(%s)=%s%s"):format(name, unit, tostring(why), extra)
+        end
         if b then
           count = count + 1
           if name == sticky or not bestU then
@@ -540,7 +547,7 @@ local function Scan()
       end
     end
   end
-  return bestU, bestB, count, bestR, mineCount, all
+  return bestU, bestB, count, bestR, mineCount, all, skipped
 end
 
 ---------------------------------------------------------------- Bar
@@ -869,6 +876,26 @@ local function Layout()
   RefreshSelectors()
 end
 
+-- Is the spell still on cooldown (e.g. the global cooldown after the last buff)?
+-- A press during the cooldown is refused by the game; that must not count as a failed cast,
+-- otherwise quick presses would lock the next player for 30 seconds.
+local function OnCooldown(b)
+  local spell = b.bookID or b.name
+  if C_Spell and C_Spell.GetSpellCooldown then
+    local ok, cd = pcall(C_Spell.GetSpellCooldown, spell)
+    if ok and type(cd) == "table" and cd.startTime and cd.duration then
+      local okc, busy = pcall(function()
+        return cd.duration > 0 and (cd.startTime + cd.duration - GetTime()) > 0.05
+      end)
+      return okc and busy or false
+    end
+  elseif GetSpellCooldown then
+    local ok, start, dur = pcall(GetSpellCooldown, b.name)
+    if ok and start and dur then return dur > 0 and (start + dur - GetTime()) > 0.05 end
+  end
+  return false
+end
+
 -- Mouse left-click only counts on press, right-click never, the macro (/click … Macro) always.
 btn:SetScript("PreClick", function(_, button, down)
   if InCombatLockdown() then return end
@@ -876,8 +903,11 @@ btn:SetScript("PreClick", function(_, button, down)
     Apply(nil)
     return
   end
-  local unit, buff, _, rank = Scan()
+  local unit, buff, _, rank, _, _, skipped = Scan()
   Apply(unit, buff, rank)
+  if BuffYourAlliesDB.debug and not unit then
+    P("debug: no target. skipped: " .. ((skipped and #skipped > 0) and table.concat(skipped, ", ") or "nobody visible"))
+  end
   if BuffYourAlliesDB.debug then
     P(("debug: button=%s down=%s unit=%s name=%s type=%s spell=%s macro=%s"):format(
       tostring(button), tostring(down), tostring(unit), tostring(unit and GetUnitName(unit, true)),
@@ -885,6 +915,12 @@ btn:SetScript("PreClick", function(_, button, down)
       tostring(btn:GetAttribute("macrotext")):gsub("\n", " | ")))
   end
   if unit then
+    if OnCooldown(buff) then
+      -- the game will refuse this press (cooldown): don't lock or count it as a failure
+      last, lastTry = nil, nil
+      if BuffYourAlliesDB.debug then P("debug: still on cooldown, press ignored for the fail count") end
+      return
+    end
     local name = GetUnitName(unit, true)
     last = { name = name, buff = buff, unit = unit, isSelf = UnitIsUnit(unit, "player") }
     lastTry = { name = name, buff = buff, rank = rank }
@@ -1200,7 +1236,7 @@ SlashCmdList.BUFFYOURALLIES = function(msg)
     if InCombatLockdown() then P(L.notInCombat) return end
     EnsureMacro()
     if GetMacroIndexByName(MACRO_NAME) > 0 then PickupMacro(MACRO_NAME) end
-  elseif msg == "kampf" or msg == "combat" then
+  elseif msg == "kampf" or msg == "combat" or msg == "fight" then
     BuffYourAlliesDB.combatBuff = not CombatEnabled()
     P(L.combatToggled:format(CombatEnabled() and L.on or L.off))
     if cfg and cfg:IsShown() then RefreshConfig() end

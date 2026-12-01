@@ -98,7 +98,7 @@ Die englischen Wörter in Klammern funktionieren ebenfalls.
 | `/bya plaketten` (`plates`) | automatische Namensplaketten an- oder ausschalten (aus stellt deine vorherige Einstellung wieder her) |
 | `/bya hide` · `/bya show` | Leiste aus- und einblenden |
 | `/bya config` | Einstellungsfenster: Paladin-Segen-Prio pro Klasse, Buffen im Kampf an/aus |
-| `/bya kampf` (`combat`) | Buffen im Kampf an- oder ausschalten |
+| `/bya kampf` (`combat` · `fight`) | Buffen im Kampf an- oder ausschalten |
 | `/bya check` (`prüfen`) | Diagnose für dein aktuelles Ziel: Stufe, Buffs, Reichweite und warum es (nicht) vorgeschlagen wird |
 | `/bya debug` | bei jedem Klick anzeigen, was passiert (Ziel, Zauberart); nochmal eingeben zum Abschalten |
 
