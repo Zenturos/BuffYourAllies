@@ -1,0 +1,6 @@
+# BigWigs Packager settings (used by .github/workflows/release.yml)
+package-as: BuffYourAllies
+
+manual-changelog:
+  filename: CHANGELOG.md
+  markup-type: markdown

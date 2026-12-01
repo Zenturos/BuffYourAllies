@@ -23,8 +23,8 @@ local L = IS_DE and {
   autoHint1     = "Jede Klasse hat eine Prio-Liste: das Ziel bekommt",
   autoHint2     = "den ersten Segen, den es noch nicht hat.",
   autoHint3     = "Prios einstellen: /bya config",
-  cfgTitle      = "BuffYourAllies – Paladin-Prio pro Klasse",
-  cfgClass      = "Klasse",
+  cfgTitle      = "BuffYourAllies – Einstellungen",
+  cfgClass      = "Paladin-Prio",
   cfgPrio       = "Prio %d",
   cfgHelp       = "Linksklick: nächster Segen · Rechtsklick: vorheriger · „–“ = nicht buffen",
   cfgDefaults   = "Standard",
@@ -38,13 +38,18 @@ local L = IS_DE and {
   ttDrag        = "Rechtsklick ziehen: Leiste verschieben",
   ttRule        = "Gebufft wird nur, wer den Buff gerade nicht hat.",
   inCombat      = "im Kampf",
+  combatOff     = "im Kampf (aus, siehe /bya config)",
+  combatNext    = "Kampf: %s (%d/%d)",
+  combatDone    = "Kampf: Liste abgearbeitet",
+  combatOpt     = "Im Kampf buffen (Liste vom Kampfbeginn)",
+  combatToggled = "Im Kampf buffen: %s",
   nobody        = "niemand in Reichweite",
   mineBlocked   = "%d mit deinem Segen (ein Segen pro Paladin)",
   checkNoTarget = "Bitte zuerst einen Spieler als Ziel wählen, dann /bya check.",
   unknownCmd    = "Unbekannt oder nicht gelernt: %s",
   active        = "Aktiv: %s",
   nothing       = "nichts (keine passenden Buffs gelernt)",
-  cmdList       = "config, makro, plaketten, hide, show",
+  cmdList       = "config, kampf, makro, plaketten, hide, show",
   platesOn      = "Freundliche Namensplaketten eingeschaltet, damit Spieler ohne Mouseover erkannt werden. Abschalten: /bya plaketten",
   platesAuto    = "Namensplaketten automatisch einschalten: %s",
   platesOff     = "Plaketten aus (Shift+V)",
@@ -63,8 +68,8 @@ local L = IS_DE and {
   autoHint1     = "Every class has a priority list: the target gets",
   autoHint2     = "the first blessing it does not have yet.",
   autoHint3     = "Set priorities: /bya config",
-  cfgTitle      = "BuffYourAllies – Paladin priority per class",
-  cfgClass      = "Class",
+  cfgTitle      = "BuffYourAllies – Settings",
+  cfgClass      = "Paladin prio",
   cfgPrio       = "Prio %d",
   cfgHelp       = "Left-click: next blessing · Right-click: previous · \"–\" = don't buff",
   cfgDefaults   = "Defaults",
@@ -78,13 +83,18 @@ local L = IS_DE and {
   ttDrag        = "Right-click drag: move the bar",
   ttRule        = "Only players who currently lack the buff get buffed.",
   inCombat      = "in combat",
+  combatOff     = "in combat (off, see /bya config)",
+  combatNext    = "Combat: %s (%d/%d)",
+  combatDone    = "Combat: list finished",
+  combatOpt     = "Buff in combat (list from the start of the fight)",
+  combatToggled = "Buff in combat: %s",
   nobody        = "nobody in range",
   mineBlocked   = "%d with your blessing (one blessing per Paladin)",
   checkNoTarget = "Target a player first, then type /bya check.",
   unknownCmd    = "Unknown or not learned: %s",
   active        = "Active: %s",
   nothing       = "nothing (no supported buffs learned)",
-  cmdList       = "config, macro, plates, hide, show",
+  cmdList       = "config, combat, macro, plates, hide, show",
   platesOn      = "Friendly nameplates turned on so players are detected without mouseover. To turn this off: /bya plates",
   platesAuto    = "Turn on nameplates automatically: %s",
   platesOff     = "nameplates off (Shift+V)",
@@ -347,15 +357,29 @@ local function HasAura(unit, name, filter)
   return AuraUtil and AuraUtil.FindAuraByName(name, unit, filter) ~= nil
 end
 
--- Raw range answer: true/1 = in range, false/0 = out of range, nil = the game cannot tell.
+-- One range question to the game: true = in range, false = out of range, nil = cannot tell.
+local function AskRange(spell, unit)
+  if spell == nil then return nil end
+  local f = (C_Spell and C_Spell.IsSpellInRange) or IsSpellInRange
+  if not f then return nil end
+  local ok, r = pcall(f, spell, unit)
+  if not ok or r == nil then return nil end
+  return r == true or r == 1
+end
+
+-- Range is asked three ways, because Forever answers differently depending on what is asked:
+-- by name (works for most buffs), by the ID of your highest rank, and by the spellbook ID
+-- (needed for Blessing of Kings; for ranked buffs it can be rank 1 and wrongly say "out of range").
+-- Any "in range" wins; otherwise any "out of range"; otherwise nil (the game cannot tell).
+local function RangeDetail(b, unit)
+  local top = b.ranks and b.ranks[#b.ranks] and b.ranks[#b.ranks].id or nil
+  return AskRange(b.name, unit), AskRange(top, unit), AskRange(b.bookID, unit)
+end
+
 local function RangeRaw(b, unit)
-  local spell = b.bookID or b.name
-  if C_Spell and C_Spell.IsSpellInRange then
-    local ok, r = pcall(C_Spell.IsSpellInRange, spell, unit)
-    if ok then return r end
-    return nil
-  end
-  if IsSpellInRange then return IsSpellInRange(b.name, unit) end
+  local a, c, d = RangeDetail(b, unit)
+  if a == true or c == true or d == true then return true end
+  if a == false or c == false or d == false then return false end
   return nil
 end
 
@@ -470,15 +494,23 @@ local function NeededBuff(unit, name, now)
   return nil, nil, why
 end
 
+-- Does the unit have buff k (from anyone, group version included)?
+local function HasBuff(unit, k)
+  local b = BUFFS[k]
+  return HasAura(unit, b.name, "HELPFUL") or HasAura(unit, b.gname, "HELPFUL")
+end
+
 local scanUnits = { "player", "target", "mouseover", "focus" }
 for i = 1, 40 do scanUnits[#scanUnits + 1] = "nameplate" .. i end
 
--- Returns (unit, buff, count, rank, mineCount). Combos: the last buffed player has priority.
+-- Returns (unit, buff, count, rank, mineCount, all). Combos: the last buffed player has priority.
+-- "all" lists every player and buff that is needed right now ({ name, buff, rank, isSelf });
+-- it becomes the combat list when a fight starts.
 local function Scan()
-  if not cur then return nil, nil, 0 end
+  if not cur then return nil, nil, 0, nil, 0, {} end
   local now, seen = GetTime(), {}
   local bestU, bestB, bestR, count = nil, nil, nil, 0
-  local mineCount = 0
+  local mineCount, all = 0, {}
   for _, unit in ipairs(scanUnits) do
     if BasicOK(unit) then
       local name = GetUnitName(unit, true)
@@ -491,11 +523,24 @@ local function Scan()
           if name == sticky or not bestU then
             bestU, bestB, bestR = unit, b, r
           end
+          local isSelf = UnitIsUnit(unit, "player")
+          all[#all + 1] = { name = name, buff = b, rank = r, isSelf = isSelf }
+          -- combos: the later buffs of the combo the player still needs
+          if not cur.auto and #cur.buffs > 1 then
+            local after = false
+            for _, k in ipairs(cur.buffs) do
+              if after and not HasBuff(unit, k) then
+                local ok, r2 = PickRank(BUFFS[k], unit)
+                if ok then all[#all + 1] = { name = name, buff = BUFFS[k], rank = r2, isSelf = isSelf } end
+              end
+              if BUFFS[k] == b then after = true end
+            end
+          end
         end
       end
     end
   end
-  return bestU, bestB, count, bestR, mineCount
+  return bestU, bestB, count, bestR, mineCount, all
 end
 
 ---------------------------------------------------------------- Bar
@@ -528,6 +573,15 @@ local selectors = {}
 -- via nameplates are cast on through a small macro that targets them by name.
 local DIRECT_UNITS = { player = true, target = true, mouseover = true, focus = true }
 
+-- Highest rank (or no rank data): plain name, exactly like casting from the spellbook.
+-- Lower rank for a low-level target: "Name(Rank N)", which Forever accepts.
+local function SpellText(buff, rank)
+  if rank and buff.ranks and rank ~= buff.ranks[#buff.ranks] then
+    return ("%s(%s)"):format(buff.name, RankText(rank))
+  end
+  return buff.name
+end
+
 local function Apply(unit, buff, rank)
   if InCombatLockdown() then return end
   btn:SetAttribute("unit", nil)
@@ -537,12 +591,7 @@ local function Apply(unit, buff, rank)
     btn:SetAttribute("type", nil)   -- no target: a click does nothing
     return
   end
-  -- Highest rank (or no rank data): plain name, exactly like casting from the spellbook.
-  -- Lower rank for a low-level target: "Name(Rank N)", which Forever accepts.
-  local spell = buff.name
-  if rank and buff.ranks and rank ~= buff.ranks[#buff.ranks] then
-    spell = ("%s(%s)"):format(buff.name, RankText(rank))
-  end
+  local spell = SpellText(buff, rank)
   if DIRECT_UNITS[unit] then
     btn:SetAttribute("type", "spell")
     btn:SetAttribute("spell", spell)
@@ -554,6 +603,76 @@ local function Apply(unit, buff, rank)
     btn:SetAttribute("type", "macro")
     btn:SetAttribute("macrotext", ("/targetexact %s\n/cast %s\n%s"):format(name, spell, restore))
   end
+end
+
+---------------------------------------------------------------- Buffing in combat
+-- In combat an addon may neither pick new targets nor read other players' buffs.
+-- So when a fight starts, the current list (you first, then everyone who lacked the buff a
+-- moment ago) is written into the button as ready-made macros. A secure snippet then runs
+-- one macro per press, in order. Nothing is re-checked during the fight (range, new buffs);
+-- the game simply refuses a cast that is not possible, and the next press moves on.
+local MAX_COMBAT_LIST = 25
+local combatAll   = {}   -- latest out-of-combat candidate list (from Scan)
+local combatNames = {}   -- labels of the armed combat list, for the text under the button
+local secureReady = false
+
+local COMBAT_SNIPPET = [[
+  if not self:GetAttribute("byaCombat") then return end           -- out of combat: normal behaviour
+  if button == "RightButton" or (button == "LeftButton" and not down) then return false end
+  local i = self:GetAttribute("byaIndex") or 1
+  if i > (self:GetAttribute("byaCount") or 0) then return false end -- list finished
+  self:SetAttribute("type", "macro")
+  self:SetAttribute("macrotext", self:GetAttribute("byaText" .. i))
+  self:SetAttribute("byaIndex", i + 1)
+]]
+
+local function SetupSecure()
+  if secureReady or InCombatLockdown() then return end
+  local header = CreateFrame("Frame", "BuffYourAlliesSecureHeader", UIParent, "SecureHandlerBaseTemplate")
+  header:WrapScript(btn, "OnClick", COMBAT_SNIPPET)
+  secureReady = true
+end
+
+local function CombatEnabled()
+  return BuffYourAlliesDB and BuffYourAlliesDB.combatBuff ~= false
+end
+
+-- Called on PLAYER_REGEN_DISABLED, the last moment before the combat lockdown.
+local function ArmCombatList()
+  for i = 1, (btn:GetAttribute("byaCount") or 0) do btn:SetAttribute("byaText" .. i, nil) end
+  wipe(combatNames)
+  btn:SetAttribute("unit", nil)
+  btn:SetAttribute("spell", nil)
+  btn:SetAttribute("macrotext", nil)
+  btn:SetAttribute("type", nil)
+  btn:SetAttribute("byaCount", 0)
+  btn:SetAttribute("byaIndex", 1)
+  if not (CombatEnabled() and secureReady and cur) then
+    btn:SetAttribute("byaCombat", nil)
+    return
+  end
+  local restore = UnitExists("target") and "/targetlasttarget" or "/cleartarget"
+  local multi = #cur.buffs > 1
+  local n = 0
+  for _, c in ipairs(combatAll) do
+    if n >= MAX_COMBAT_LIST then break end
+    n = n + 1
+    local spell = SpellText(c.buff, c.rank)
+    local text = c.isSelf and ("/cast [@player] " .. spell)
+                 or ("/targetexact %s\n/cast %s\n%s"):format(c.name, spell, restore)
+    btn:SetAttribute("byaText" .. n, text)
+    combatNames[n] = (c.isSelf and UnitName("player") or c.name) .. (multi and (" – " .. c.buff.name) or "")
+  end
+  btn:SetAttribute("byaCount", n)
+  btn:SetAttribute("byaCombat", true)
+end
+
+local function DisarmCombatList()
+  if InCombatLockdown() then return end
+  btn:SetAttribute("byaCombat", nil)
+  for i = 1, (btn:GetAttribute("byaCount") or 0) do btn:SetAttribute("byaText" .. i, nil) end
+  btn:SetAttribute("byaCount", 0)
+  wipe(combatNames)
 end
 
 local function ProfileIcon(p) return BUFFS[p.buffs[1]].icon end
@@ -809,11 +928,23 @@ btn:SetScript("OnUpdate", function(_, elapsed)
   acc = 0
   if not cur then return end
   if InCombatLockdown() then
-    btn.label:SetText("|cffff5555" .. L.inCombat .. "|r")
-    btn.icon:SetDesaturated(true)
+    if btn:GetAttribute("byaCombat") then
+      local i, n = btn:GetAttribute("byaIndex") or 1, btn:GetAttribute("byaCount") or 0
+      if i <= n then
+        btn.label:SetText("|cffff9933" .. L.combatNext:format(combatNames[i] or "?", i, n) .. "|r")
+        btn.icon:SetDesaturated(false)
+      else
+        btn.label:SetText("|cff888888" .. L.combatDone .. "|r")
+        btn.icon:SetDesaturated(true)
+      end
+    else
+      btn.label:SetText("|cffff5555" .. (CombatEnabled() and L.inCombat or L.combatOff) .. "|r")
+      btn.icon:SetDesaturated(true)
+    end
     return
   end
-  local unit, buff, count, rank, mineCount = Scan()
+  local unit, buff, count, rank, mineCount, all = Scan()
+  combatAll = all or {}
   if unit then
     local extra = count > 1 and (" |cffaaaaaa(+" .. (count - 1) .. ")|r") or ""
     local which = (#cur.buffs > 1) and (" |cff88ccff" .. buff.name .. "|r") or ""
@@ -869,6 +1000,7 @@ ev:SetScript("OnEvent", function(_, event, ...)
       bar:ClearAllPoints()
       bar:SetPoint(pos[1], UIParent, pos[2], pos[3], pos[4])
     end
+    SetupSecure()
     Layout()
     EnsureMacro()
     EnsureFriendlyPlates()
@@ -877,9 +1009,12 @@ ev:SetScript("OnEvent", function(_, event, ...)
     if loggedIn then Layout() end
 
   elseif event == "PLAYER_REGEN_DISABLED" then
-    Apply(nil)   -- last chance before the combat lockdown: disarm the button
+    -- last chance before the combat lockdown: arm the combat list (or disarm the button)
+    ArmCombatList()
 
   elseif event == "PLAYER_REGEN_ENABLED" then
+    DisarmCombatList()
+    SetupSecure()
     if needLayout then Layout() end
     if needMacro then EnsureMacro() end
     if needPlates then EnsureFriendlyPlates() end
@@ -948,6 +1083,7 @@ end
 
 local function RefreshConfig()
   if not cfg then return end
+  if cfg.combatCheck then cfg.combatCheck:SetChecked(CombatEnabled()) end
   for _, row in ipairs(cfg.rows) do
     local slots = SlotsFor(row.class)
     for i, b in ipairs(row.cells) do
@@ -975,7 +1111,7 @@ end
 local function BuildConfig()
   local rowH, top = 28, -58
   cfg = CreateFrame("Frame", "BuffYourAlliesConfig", UIParent, "BasicFrameTemplateWithInset")
-  cfg:SetSize(400, 110 + #CLASS_ORDER * rowH)
+  cfg:SetSize(400, 140 + #CLASS_ORDER * rowH)
   cfg:SetPoint("CENTER")
   cfg:SetFrameStrata("DIALOG")
   cfg:SetMovable(true)
@@ -1023,8 +1159,21 @@ local function BuildConfig()
   end
 
   local help = cfg:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-  help:SetPoint("BOTTOMLEFT", 16, 40)
+  help:SetPoint("BOTTOMLEFT", 16, 72)
   help:SetText(L.cfgHelp)
+
+  -- general option: buff in combat (per character)
+  local cb = CreateFrame("CheckButton", nil, cfg, "UICheckButtonTemplate")
+  cb:SetSize(24, 24)
+  cb:SetPoint("BOTTOMLEFT", 12, 38)
+  local cbText = cfg:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+  cbText:SetPoint("LEFT", cb, "RIGHT", 4, 0)
+  cbText:SetText(L.combatOpt)
+  cb:SetScript("OnClick", function(self)
+    BuffYourAlliesDB.combatBuff = self:GetChecked() and true or false
+    P(L.combatToggled:format(BuffYourAlliesDB.combatBuff and L.on or L.off))
+  end)
+  cfg.combatCheck = cb
 
   local reset = CreateFrame("Button", nil, cfg, "UIPanelButtonTemplate")
   reset:SetSize(100, 22)
@@ -1051,6 +1200,10 @@ SlashCmdList.BUFFYOURALLIES = function(msg)
     if InCombatLockdown() then P(L.notInCombat) return end
     EnsureMacro()
     if GetMacroIndexByName(MACRO_NAME) > 0 then PickupMacro(MACRO_NAME) end
+  elseif msg == "kampf" or msg == "combat" then
+    BuffYourAlliesDB.combatBuff = not CombatEnabled()
+    P(L.combatToggled:format(CombatEnabled() and L.on or L.off))
+    if cfg and cfg:IsShown() then RefreshConfig() end
   elseif msg == "config" or msg == "konfig" or msg == "prio" then
     ToggleConfig()
   elseif msg == "check" or msg == "prüfen" then
@@ -1069,11 +1222,13 @@ SlashCmdList.BUFFYOURALLIES = function(msg)
     for _, k in ipairs(cur and cur.buffs or {}) do
       local b = BUFFS[k]
       local r1 = RangeRaw(b, u)
+      local byName, byRank, byBook = RangeDetail(b, u)
       local ok, rank = PickRank(b, u)
-      P(("check: [%s] name=%s bookID=%s known=%s ranks=%d minLevel=%d hasBuff=%s rankOK=%s rank=%s inRange=%s"):format(
+      P(("check: [%s] name=%s bookID=%s known=%s ranks=%d minLevel=%d hasBuff=%s rankOK=%s rank=%s inRange=%s (name=%s rank=%s book=%s)"):format(
         k, tostring(b.name), tostring(b.bookID), tostring(b.known), b.ranks and #b.ranks or 0, MinLevel(b),
         tostring(HasAura(u, b.name, "HELPFUL") or HasAura(u, b.gname, "HELPFUL")),
-        tostring(ok), rank and RankText(rank) or "-", tostring(r1)))
+        tostring(ok), rank and RankText(rank) or "-", tostring(r1),
+        tostring(byName), tostring(byRank), tostring(byBook)))
     end
     local b, _, why = NeededBuff(u, name, GetTime())
     P("check: result = " .. (b and ("buff " .. b.name) or ("skip: " .. tostring(why))))
