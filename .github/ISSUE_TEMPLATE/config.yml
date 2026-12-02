@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 📖 Wiki (English)
+    url: https://github.com/Zenturos/BuffYourAllies/wiki
+    about: Getting started, commands, how it works and troubleshooting.
+  - name: 📖 Wiki (Deutsch)
+    url: https://github.com/Zenturos/BuffYourAllies/wiki/Erste-Schritte
+    about: Erste Schritte, Befehle, Funktionsweise und Fehlerbehebung.

@@ -1,0 +1,38 @@
+name: Feature request
+description: Suggest an idea for BuffYourAllies. / Schlag eine Idee für BuffYourAllies vor.
+title: "[Idea] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for your idea! Please describe what you would like and why it would help.
+        *Danke für deine Idee! Du kannst auch auf Deutsch schreiben.*
+
+  - type: textarea
+    id: idea
+    attributes:
+      label: Your idea
+      description: What should BuffYourAllies do? / Was soll BuffYourAllies tun?
+      placeholder: "Support for Blessing of Salvation on tanks."
+    validations:
+      required: true
+
+  - type: textarea
+    id: why
+    attributes:
+      label: Why would it help?
+      description: In which situation would you use it? / In welcher Situation würdest du es nutzen?
+
+  - type: dropdown
+    id: class
+    attributes:
+      label: Which class does it concern?
+      options:
+        - All classes
+        - Paladin
+        - Priest
+        - Druid
+        - Mage
+        - Warlock
+        - Shaman

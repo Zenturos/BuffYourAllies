@@ -1,0 +1,80 @@
+name: Bug report
+description: Something does not work as expected. / Etwas funktioniert nicht wie erwartet.
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report a bug! Please check the [Troubleshooting](https://github.com/Zenturos/BuffYourAllies/wiki/Troubleshooting) page first – many questions are answered there.
+        *Danke für deine Meldung! Schau bitte zuerst in die [Fehlerbehebung](https://github.com/Zenturos/BuffYourAllies/wiki/Fehlerbehebung). Du kannst auch auf Deutsch schreiben.*
+
+  - type: input
+    id: version
+    attributes:
+      label: Addon version
+      description: Type `/bya version` in the game. / Im Spiel `/bya version` eingeben.
+      placeholder: v1.2.0
+    validations:
+      required: true
+
+  - type: dropdown
+    id: class
+    attributes:
+      label: Your class
+      options:
+        - Paladin
+        - Priest
+        - Druid
+        - Mage
+        - Warlock
+        - Shaman
+        - Other
+    validations:
+      required: true
+
+  - type: input
+    id: buff
+    attributes:
+      label: Selected buff and your level
+      description: Which buff was selected on the bar? / Welcher Buff war gewählt?
+      placeholder: "Auto (by class), level 42"
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What did you do, and what went wrong? / Was hast du gemacht, und was ging schief?
+      placeholder: "I pressed my key next to a player without buffs, but nothing happened."
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+      placeholder: "The player should have received Blessing of Might."
+
+  - type: textarea
+    id: diagnosis
+    attributes:
+      label: Output of /bya check or /bya debug
+      description: |
+        Target the player and type `/bya check`, or turn on `/bya debug` and press once. Paste the chat lines or attach a screenshot.
+        *Spieler ins Ziel nehmen und `/bya check` eingeben, oder `/bya debug` einschalten und einmal drücken. Chatzeilen einfügen oder Screenshot anhängen.*
+      render: text
+
+  - type: textarea
+    id: lua-error
+    attributes:
+      label: Lua error (if any)
+      description: |
+        Type `/console scriptErrors 1` and `/reload`, then reproduce the problem. Paste the error text here.
+        *`/console scriptErrors 1` und `/reload` eingeben, Problem wiederholen und den Fehlertext hier einfügen.*
+      render: text
+
+  - type: textarea
+    id: other
+    attributes:
+      label: Anything else?
+      description: Other addons that might interfere, screenshots, … / Andere Addons, Screenshots, …
