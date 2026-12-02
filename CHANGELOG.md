@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.2.0
+
+- Added: the version is shown on login; /bya version shows it any time
+- Added: version check via guild and group members who also use BuffYourAllies: a hint appears when someone has a newer version
+- Added: players who have your buff in a lower rank than you can give (e.g. Blessing of Might rank 3 from someone else) get the stronger rank
+
+## 1.1.2
+
+- Changed: after a failed cast (e.g. target out of sight) a player is skipped for only 3 seconds instead of 30
+
 ## 1.1.1
 
 - Added: /bya fight as an English alternative to /bya combat

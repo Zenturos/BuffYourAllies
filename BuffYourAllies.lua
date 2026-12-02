@@ -49,12 +49,17 @@ local L = IS_DE and {
   unknownCmd    = "Unbekannt oder nicht gelernt: %s",
   active        = "Aktiv: %s",
   nothing       = "nichts (keine passenden Buffs gelernt)",
-  cmdList       = "config, kampf, makro, plaketten, hide, show",
+  cmdList       = "config, kampf, version, makro, plaketten, hide, show",
   platesOn      = "Freundliche Namensplaketten eingeschaltet, damit Spieler ohne Mouseover erkannt werden. Abschalten: /bya plaketten",
   platesAuto    = "Namensplaketten automatisch einschalten: %s",
   platesOff     = "Plaketten aus (Shift+V)",
   on            = "an",
   rankFmt       = "Rang %d",
+  verLoaded     = "%s geladen – /bya zeigt alle Befehle.",
+  verNewer      = "Neue Version |cff00ff00%s|r verfügbar (du hast %s). Update über CurseForge oder deinen Addon-Manager.",
+  verInfo       = "Deine Version: %s · neueste bei anderen Spielern gesehen: %s",
+  verNone       = "noch keine",
+  verDev        = "Entwicklerversion",
   off           = "aus",
 } or {
   prefix        = "BuffYourAllies:",
@@ -94,12 +99,17 @@ local L = IS_DE and {
   unknownCmd    = "Unknown or not learned: %s",
   active        = "Active: %s",
   nothing       = "nothing (no supported buffs learned)",
-  cmdList       = "config, combat, macro, plates, hide, show",
+  cmdList       = "config, combat, version, macro, plates, hide, show",
   platesOn      = "Friendly nameplates turned on so players are detected without mouseover. To turn this off: /bya plates",
   platesAuto    = "Turn on nameplates automatically: %s",
   platesOff     = "nameplates off (Shift+V)",
   on            = "on",
   rankFmt       = "Rank %d",
+  verLoaded     = "%s loaded – /bya shows all commands.",
+  verNewer      = "New version |cff00ff00%s|r available (you have %s). Update via CurseForge or your addon manager.",
+  verInfo       = "Your version: %s · newest seen from other players: %s",
+  verNone       = "none yet",
+  verDev        = "development version",
   off           = "off",
 }
 
@@ -237,11 +247,12 @@ local MACRO_NAME    = "BuffYourAllies"
 local MACRO_BODY    = "/click BuffYourAlliesButton Macro"
 local SCAN_INTERVAL = 0.2   -- seconds between two scans
 local PENDING_TIME  = 2.0   -- lock after a click until the cast has gone through
+local FAIL_LOCK_TIME = 3    -- seconds a player is skipped after a failed cast (out of sight etc.)
 
 -- Short lock after each click so the same player is not clicked twice
 -- before the new buff is visible on them.
 local pending = {}  -- "Name-Realm" -> time
-local fails   = {}  -- "Name-Realm" -> failed casts in a row (skip after 2 so the button never gets stuck)
+local fails   = {}  -- "Name-Realm" -> failed casts in a row (kept for the "too low level" handling)
 -- Self-correction for "Target is too low level": "Name-Realm|buffKey" -> { max = highest rank index
 -- still allowed, t = time }. Kept for 15 minutes (the target may level up meanwhile).
 local rankCap = {}
@@ -446,6 +457,39 @@ local function PickRank(b, unit)
   return false, nil
 end
 
+-- Rank index (1, 2, …) of a buff the unit already has, from the aura's spell ID.
+-- Returns has, index:  has=false -> buff missing;  has=true, index=nil -> present but the rank is
+-- unknown or it is the group version (treated as "already buffed").
+local function BuffState(unit, k)
+  local b = BUFFS[k]
+  if HasAura(unit, b.gname, "HELPFUL") then return true, nil end   -- group version: never replaced
+  if not (C_UnitAuras and C_UnitAuras.GetAuraDataBySpellName) then
+    return HasAura(unit, b.name, "HELPFUL"), nil
+  end
+  local ok, data = pcall(C_UnitAuras.GetAuraDataBySpellName, unit, b.name, "HELPFUL")
+  if not ok or not data then return false, nil end
+  local okId, id = pcall(function() return data.spellId end)
+  if okId and id then
+    for i, r in ipairs(RANKS[k] or {}) do
+      if r[1] == id then return true, i end
+    end
+  end
+  return true, nil
+end
+
+-- Should buff k be cast on the unit? Missing -> yes. Present in a lower rank than the best rank
+-- we can give -> yes (upgrade). Present in an equal/higher or unknown rank -> no.
+-- Returns need, rank, why  (why: "low" = too low for every rank, "has" = already buffed)
+local function Evaluate(unit, k)
+  local b = BUFFS[k]
+  local has, idx = BuffState(unit, k)
+  if has and not idx then return false, nil, "has" end
+  local ok, rank = PickRank(b, unit)
+  if not ok then return false, nil, has and "has" or "low" end
+  if has and not (rank and rank.index > idx) then return false, nil, "has" end
+  return true, rank, has and "upgrade" or nil
+end
+
 -- Which buff of the current choice does this player still need? (nil = none)
 -- Returns buff, rank.
 local function NeededBuff(unit, name, now)
@@ -455,40 +499,19 @@ local function NeededBuff(unit, name, now)
   local isPaladin = (select(2, UnitClass("player")) == "PALADIN")
   if isPaladin and HasMyBlessing(unit) then return nil, nil, "mine" end
 
-  local function Has(k)
-    local b = BUFFS[k]
-    return HasAura(unit, b.name, "HELPFUL") or HasAura(unit, b.gname, "HELPFUL")
-  end
-
   local why = "has"
-  if cur.auto then
-    -- first blessing of the class list that is learned and missing on the target
-    local list = GetPriority(select(2, UnitClass(unit)))
-    -- (blessings the target is too low for are skipped as well)
-    for _, k in ipairs(list) do
-      local b = BUFFS[k]
-      if b.known and not Has(k) then
-        local ok, rank = PickRank(b, unit)
-        if ok then
-          if isSelf or InRange(b, unit) then return b, rank end
-          return nil, nil, "range"
-        end
-        why = "low"
-      end
-    end
-    return nil, nil, why
-  end
-
-  for _, k in ipairs(cur.buffs) do
+  -- auto: the class list in order; otherwise the buffs of the choice (combos: one after another).
+  -- A buff counts as needed when it is missing or present in a lower rank than we can give.
+  local list = cur.auto and GetPriority(select(2, UnitClass(unit))) or cur.buffs
+  for _, k in ipairs(list) do
     local b = BUFFS[k]
-    -- has the buff (from anyone, group version included)? then check the next buff of the combo
-    if not Has(k) then
-      local ok, rank = PickRank(b, unit)
-      if ok then   -- too low for every rank: try the next buff of the combo
-        if isSelf or InRange(b, unit) then return b, rank end
-        return nil, nil, "range"  -- out of range: ignore
+    if b.known then
+      local need, rank, w = Evaluate(unit, k)
+      if need then
+        if isSelf or InRange(b, unit) then return b, rank, w end   -- w = "upgrade" or nil
+        return nil, nil, "range"   -- out of range: ignore
       end
-      why = "low"
+      if w == "low" then why = "low" end
     end
   end
   return nil, nil, why
@@ -878,7 +901,7 @@ end
 
 -- Is the spell still on cooldown (e.g. the global cooldown after the last buff)?
 -- A press during the cooldown is refused by the game; that must not count as a failed cast,
--- otherwise quick presses would lock the next player for 30 seconds.
+-- otherwise quick presses would briefly lock the next player.
 local function OnCooldown(b)
   local spell = b.bookID or b.name
   if C_Spell and C_Spell.GetSpellCooldown then
@@ -1006,6 +1029,71 @@ btn:SetScript("OnUpdate", function(_, elapsed)
   Apply(unit, buff, rank)
 end)
 
+---------------------------------------------------------------- Version check
+-- Addons have no internet access, so CurseForge cannot be asked directly. Instead every copy
+-- of BuffYourAllies shares its version number invisibly (addon messages) with guild and group
+-- members who also use it. If one of them has a newer version, you get a hint (once per session).
+local VERSION_PREFIX = "BuffYourAllies"
+local versionNotified, newestSeen = false, nil
+local lastSent, lastReply = {}, {}
+
+local function MyVersion()
+  local f = (C_AddOns and C_AddOns.GetAddOnMetadata) or GetAddOnMetadata
+  local v = f and f("BuffYourAllies", "Version") or nil
+  if not v or v == "" or v:find("@") then return nil end   -- "@project-version@" = dev copy
+  return v
+end
+
+-- "v1.2.3" -> { 1, 2, 3 }
+local function ParseVersion(v)
+  if type(v) ~= "string" then return nil end
+  local a, b, c = v:match("(%d+)%.(%d+)%.?(%d*)")
+  if not a then return nil end
+  return { tonumber(a), tonumber(b), tonumber(c) or 0 }
+end
+
+local function IsNewer(x, y)   -- is version string x newer than y?
+  local a, b = ParseVersion(x), ParseVersion(y)
+  if not a or not b then return false end
+  for i = 1, 3 do
+    if a[i] ~= b[i] then return a[i] > b[i] end
+  end
+  return false
+end
+
+local function SendVersion(chatType, target)
+  local mine = MyVersion()
+  if not mine or not (C_ChatInfo and C_ChatInfo.SendAddonMessage) then return end
+  if IsInInstance and IsInInstance() then return end   -- Forever blocks addon messages in instances
+  local key = chatType .. (target or "")
+  if lastSent[key] and GetTime() - lastSent[key] < 60 then return end
+  lastSent[key] = GetTime()
+  pcall(C_ChatInfo.SendAddonMessage, VERSION_PREFIX, "V:" .. mine, chatType, target)
+end
+
+local function BroadcastVersion()
+  if IsInGuild and IsInGuild() then SendVersion("GUILD") end
+  if IsInRaid and IsInRaid() then SendVersion("RAID")
+  elseif IsInGroup and IsInGroup() then SendVersion("PARTY") end
+end
+
+local function OnVersionMessage(text, sender)
+  local theirs = type(text) == "string" and text:match("^V:(.+)$")
+  if not theirs then return end
+  local mine = MyVersion()
+  if not newestSeen or IsNewer(theirs, newestSeen) then newestSeen = theirs end
+  if mine and IsNewer(theirs, mine) and not versionNotified then
+    versionNotified = true
+    P(L.verNewer:format(theirs, mine))
+  elseif mine and IsNewer(mine, theirs) and sender then
+    -- they are behind: tell them our version (at most every 5 minutes per player)
+    if not lastReply[sender] or GetTime() - lastReply[sender] > 300 then
+      lastReply[sender] = GetTime()
+      SendVersion("WHISPER", sender)
+    end
+  end
+end
+
 ---------------------------------------------------------------- Events
 local ev = CreateFrame("Frame")
 ev:RegisterEvent("PLAYER_LOGIN")
@@ -1016,6 +1104,8 @@ ev:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player")
 ev:RegisterUnitEvent("UNIT_SPELLCAST_FAILED", "player")
 ev:RegisterUnitEvent("UNIT_SPELLCAST_INTERRUPTED", "player")
 ev:RegisterEvent("UI_ERROR_MESSAGE")
+ev:RegisterEvent("CHAT_MSG_ADDON")
+ev:RegisterEvent("GROUP_ROSTER_UPDATE")
 
 local loggedIn = false
 
@@ -1040,6 +1130,19 @@ ev:SetScript("OnEvent", function(_, event, ...)
     Layout()
     EnsureMacro()
     EnsureFriendlyPlates()
+    -- version: show it and share it with guild/group a little later
+    P(L.verLoaded:format(MyVersion() or L.verDev))
+    if C_ChatInfo and C_ChatInfo.RegisterAddonMessagePrefix then
+      C_ChatInfo.RegisterAddonMessagePrefix(VERSION_PREFIX)
+    end
+    if C_Timer and C_Timer.After then C_Timer.After(15, BroadcastVersion) end
+
+  elseif event == "CHAT_MSG_ADDON" then
+    local prefix, text, _, sender = ...
+    if prefix == VERSION_PREFIX then OnVersionMessage(text, sender) end
+
+  elseif event == "GROUP_ROSTER_UPDATE" then
+    BroadcastVersion()
 
   elseif event == "SPELLS_CHANGED" then
     if loggedIn then Layout() end
@@ -1086,14 +1189,10 @@ ev:SetScript("OnEvent", function(_, event, ...)
   elseif event == "UNIT_SPELLCAST_FAILED" or event == "UNIT_SPELLCAST_INTERRUPTED" then
     local _, _, spellID = ...
     if MatchesLast(spellID) then
-      -- failed: retry right away once; after a second failure skip the player for 30 s
-      fails[last.name] = (fails[last.name] or 0) + 1
-      if fails[last.name] >= 2 then
-        pending[last.name] = GetTime() + 30
-        fails[last.name] = nil
-      else
-        pending[last.name] = nil
-      end
+      -- failed (e.g. out of sight): skip this player briefly so the next press goes to
+      -- someone else; a few seconds later the player is offered again
+      pending[last.name] = GetTime() + FAIL_LOCK_TIME
+      fails[last.name] = nil
       last = nil
     end
   end
@@ -1236,6 +1335,8 @@ SlashCmdList.BUFFYOURALLIES = function(msg)
     if InCombatLockdown() then P(L.notInCombat) return end
     EnsureMacro()
     if GetMacroIndexByName(MACRO_NAME) > 0 then PickupMacro(MACRO_NAME) end
+  elseif msg == "version" or msg == "ver" then
+    P(L.verInfo:format(MyVersion() or L.verDev, newestSeen or L.verNone))
   elseif msg == "kampf" or msg == "combat" or msg == "fight" then
     BuffYourAlliesDB.combatBuff = not CombatEnabled()
     P(L.combatToggled:format(CombatEnabled() and L.on or L.off))
@@ -1259,10 +1360,11 @@ SlashCmdList.BUFFYOURALLIES = function(msg)
       local b = BUFFS[k]
       local r1 = RangeRaw(b, u)
       local byName, byRank, byBook = RangeDetail(b, u)
+      local hb, hidx = BuffState(u, k)
       local ok, rank = PickRank(b, u)
-      P(("check: [%s] name=%s bookID=%s known=%s ranks=%d minLevel=%d hasBuff=%s rankOK=%s rank=%s inRange=%s (name=%s rank=%s book=%s)"):format(
+      P(("check: [%s] name=%s bookID=%s known=%s ranks=%d minLevel=%d hasBuff=%s%s rankOK=%s rank=%s inRange=%s (name=%s rank=%s book=%s)"):format(
         k, tostring(b.name), tostring(b.bookID), tostring(b.known), b.ranks and #b.ranks or 0, MinLevel(b),
-        tostring(HasAura(u, b.name, "HELPFUL") or HasAura(u, b.gname, "HELPFUL")),
+        tostring(hb), hidx and (" (" .. L.rankFmt:format(hidx) .. ")") or "",
         tostring(ok), rank and RankText(rank) or "-", tostring(r1),
         tostring(byName), tostring(byRank), tostring(byBook)))
     end
